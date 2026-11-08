@@ -1495,6 +1495,26 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ctx->panel.dev = dev;
 	ctx->panel.funcs = &lcm_drm_funcs;
 	ctx->panel.connector_type = DRM_MODE_CONNECTOR_DSI;
+	/*
+	 * drm_panel_add() calls drm_panel_get(), which is a kref_get().  The
+	 * refcount therefore has to start at 1, exactly like
+	 * __devm_drm_panel_alloc() does with kref_init(); this driver only
+	 * kzallocs the context and open-codes the rest of the initialisation, so
+	 * without this the count started at 0:
+	 *
+	 *   refcount_t: addition on 0; use-after-free.
+	 *      drm_panel_add -> lcm_probe
+	 *   refcount_t: saturated; leaking memory.
+	 *      drm_panel_get -> of_drm_find_panel -> mtk_dsi_probe
+	 *
+	 * and of_drm_find_panel() then handed back a panel whose refcount had
+	 * already saturated, which is why the DSI sometimes failed to attach the
+	 * primary display ("failed to attach primary display(DSI intf)") and the
+	 * session came up without a display - intermittently, depending on probe
+	 * order.
+	 */
+	ctx->panel.container = ctx;
+	kref_init(&ctx->panel.refcount);
 	ret = drm_panel_of_backlight(&ctx->panel);
 	if (ret) {
 		dev_err(&dsi->dev, "drm_panel_of_backlight failed: %d\n", ret);
