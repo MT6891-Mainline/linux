@@ -564,8 +564,6 @@ static int mtu3_suspend_common(struct device *dev, pm_message_t msg)
 		ssusb_wakeup_set(ssusb, true);
 	return 0;
 
-sleep_err:
-	resume_ip_and_ports(ssusb, msg);
 err:
 	return ret;
 }
