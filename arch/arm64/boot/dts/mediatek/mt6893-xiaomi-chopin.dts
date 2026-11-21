@@ -2918,6 +2918,12 @@
 };
 
 &i2c5 {
+		/* MT6360 is only rated for 1 MHz; the SoC tree inherits
+		 * 3.4 MHz from the vendor DTB, which makes charger/TCPC
+		 * register accesses time out.  Keep it at 400 kHz.
+		 */
+		clock-frequency = <400000>;
+
 		subpmic@34 {
 			compatible = "mediatek,mt6360";
 			reg = <0x34>;
