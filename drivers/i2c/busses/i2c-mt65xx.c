@@ -1424,8 +1424,18 @@ static int mtk_i2c_probe(struct platform_device *pdev)
 	 * low during an OTG role switch; a controller SW reset cannot free
 	 * the bus, so let the I2C core bit-bang the pins via scl/sda-gpios
 	 * from DT.  The core binds the GPIOs and pinctrl "recovery" state. */
-	i2c->bri.recover_bus = i2c_generic_scl_recovery;
-	i2c->adap.bus_recovery_info = &i2c->bri;
+	/*
+	 * Generic recovery only works when the board describes scl-gpios /
+	 * sda-gpios; the I2C core fills bri->get_scl/set_scl from them.
+	 * Without those properties i2c_generic_scl_recovery() dereferences
+	 * NULL as soon as any transfer times out, so do not advertise
+	 * recovery at all in that case (chopin's vendor DTS has only the
+	 * downstream scl-gpio-id/sda-gpio-id properties).
+	 */
+	if (of_property_present(pdev->dev.of_node, "scl-gpios")) {
+		i2c->bri.recover_bus = i2c_generic_scl_recovery;
+		i2c->adap.bus_recovery_info = &i2c->bri;
+	}
 	i2c->adap.bus_regulator = devm_regulator_get_optional(&pdev->dev, "vbus");
 	if (IS_ERR(i2c->adap.bus_regulator)) {
 		/*
