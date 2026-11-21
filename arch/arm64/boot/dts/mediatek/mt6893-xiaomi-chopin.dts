@@ -517,7 +517,7 @@
 		};
 
 		mblock-30-mediatek,reserve-memory-adsp {
-			reg = <0x0 0x6c000000 0x0 0xe30000>;
+			reg = <0x0 0x76000000 0x0 0xe30000>;
 			no-map;
 			compatible = "mediatek,mediatek,reserve-memory-adsp";
 		};
@@ -560,17 +560,6 @@
 			no-map;
 			compatible = "mediatek,md_mem_usage";
 		};
-		/*
-		 * The 237.25 MiB between mblock-26 (ends 0xe9b10000) and mblock-27
-		 * (starts 0xf8850000) is not described by LK's mblock table, but the
-		 * first touch of pages from it aborts on the bus on this unit
-		 * (SError 0xbe000411 in clear_page). Keep it out of the buddy
-		 * allocator until the real owner is understood.
-		 */
-		chopin-md-usage-gap {
-			reg = <0x0 0xe9b10000 0x0 0xed40000>;
-			no-map;
-		};
 
 
 		mblock-25-md_mem_usage {
@@ -598,7 +587,7 @@
 		};
 
 		mblock-21-SPM-reserved {
-			reg = <0x0 0x76010000 0x0 0x10000>;
+			reg = <0x0 0x77310000 0x0 0x10000>;
 			no-map;
 			compatible = "mediatek,SPM-reserved";
 		};
@@ -610,7 +599,7 @@
 		};
 
 		mblock-19-framebuffer {
-			reg = <0x0 0x77a20000 0x0 0x27e0000>;
+			reg = <0x0 0x78d20000 0x0 0x27e0000>;
 			compatible = "mediatek,framebuffer";
 			no-map;
 		};
@@ -641,19 +630,19 @@
 		};
 
 		mblock-14-MCUPM-reserved {
-			reg = <0x0 0x7ed00000 0x0 0x100000>;
+			reg = <0x0 0x7b500000 0x0 0x100000>;
 			no-map;
 			compatible = "mediatek,MCUPM-reserved";
 		};
 
 		mblock-13-tee-shm {
-			reg = <0x0 0x7a200000 0x0 0x400000>;
+			reg = <0x0 0x7b600000 0x0 0x400000>;
 			no-map;
 			compatible = "mediatek,tee-shm";
 		};
 
 		mblock-12-tee-reserved {
-			reg = <0x0 0x7a600000 0x0 0x4200000>;
+			reg = <0x0 0x7ba00000 0x0 0x4200000>;
 			no-map;
 			compatible = "mediatek,tee-reserved";
 		};
@@ -665,7 +654,7 @@
 		};
 
 		mblock-10-tee-secmem {
-			reg = <0x0 0x7e800000 0x0 0x400000>;
+			reg = <0x0 0x7fc00000 0x0 0x200000>;
 			no-map;
 			compatible = "mediatek,tee-secmem";
 		};
