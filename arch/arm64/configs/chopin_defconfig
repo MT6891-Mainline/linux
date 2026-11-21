@@ -1963,3 +1963,6 @@ CONFIG_CFG80211=y
 CONFIG_MAC80211=y
 CONFIG_RFKILL=y
 CONFIG_SND_SOC_MT6893_MT6359=m
+
+# Chopin LK embedded-DTB workaround (disable when the board DTB is supplied by uniLoader).
+CONFIG_MTK_CHOPIN_EMBEDDED_DTB=y

@@ -279,6 +279,7 @@ u64 cpu_logical_map(unsigned int cpu)
 	return __cpu_logical_map[cpu];
 }
 
+#ifdef CONFIG_MTK_CHOPIN_EMBEDDED_DTB
 /*
  * CHOPIN-DIAG: dump the bootloader (LK) device tree /memory and
  * /reserved-memory nodes before setup.c replaces them with the embedded board
@@ -333,6 +334,7 @@ static void __init chopin_dump_lk_dt(void)
 	of_scan_flat_dt(chopin_lk_dt_node, NULL);
 }
 
+#endif
 void __init __no_sanitize_address setup_arch(char **cmdline_p)
 {
 	setup_initial_init_mm(_text, _etext, _edata, _end);
@@ -372,6 +374,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	 * unflatten_device_tree() - works off OUR tree.  Re-reading
 	 * /chosen/bootargs is what makes the cmdline in our DTS take effect.
 	 */
+#ifdef CONFIG_MTK_CHOPIN_EMBEDDED_DTB
 	{
 		extern char _binary_chopin_board_dtb_start[];
 		extern char _binary_chopin_board_dtb_end[];
@@ -392,6 +395,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 				     __pa(_binary_chopin_board_dtb_start));
 		early_init_dt_scan_chosen(boot_command_line);
 	}
+#endif
 	mtk_logstore_breadcrumb_early("setup_machine_fdt done");
 
 	/*
