@@ -319,13 +319,24 @@ static const char * const chopin_mtcmos_names[7] = {
 	"mtcmos_mfg_core7_8",
 };
 
+/*
+ * chopin's vendor DTB declares the machine as "mediatek,MT6893" (uppercase),
+ * while hand-written boards such as the X6710 use "mediatek,mt6893".  Accept
+ * both so the MTCMOS/rail/MFG hooks are not silently skipped on either.
+ */
+static bool chopin_mt6893_board(void)
+{
+	return of_machine_is_compatible("mediatek,MT6893") ||
+	       of_machine_is_compatible("mediatek,mt6893");
+}
+
 static int chopin_mtcmos_on(struct panfrost_device *pfdev)
 {
 	struct device *dev = pfdev->base.dev;
 	bool defer = false;
 	int i;
 
-	if (!of_machine_is_compatible("mediatek,mt6893"))
+	if (!chopin_mt6893_board())
 		return 0;
 
 	for (i = 0; i < ARRAY_SIZE(chopin_mtcmos_names); i++) {
@@ -355,7 +366,7 @@ static void chopin_gpu_rails_on(struct device *dev)
 {
 	struct regulator *vsram, *vgpu;
 
-	if (!of_machine_is_compatible("mediatek,mt6893"))
+	if (!chopin_mt6893_board())
 		return;
 
 	/* Same order as the vendor gpufreq driver.  Going through the SPM
@@ -390,7 +401,7 @@ static void chopin_mfg_axi_config(struct device *dev)
 	void __iomem *mfg;
 	u32 val;
 
-	if (!of_machine_is_compatible("mediatek,mt6893"))
+	if (!chopin_mt6893_board())
 		return;
 
 	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6893-mfgcfg");
