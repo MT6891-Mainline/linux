@@ -1204,11 +1204,13 @@
 		io-channel-names = "thermistor-ch3";
 		phandle = <0x16a>;
 	};
-	mt6315_them_intr {
-		compatible = "mediatek,mt6315_therm_intr";
-		interrupts-extended = <0x98 0x04 0x01 0x98 0x05 0x01 0x98 0x06 0x04 0x99 0x04 0x01 0x99 0x05 0x01 0x99 0x06 0x04>;
-		interrupt-names = "6315_6_temp_l", "6315_6_temp_h", "6315_6_rcs0", "6315_7_temp_l", "6315_7_temp_h", "6315_7_rcs0";
-	};
+	/*
+	 * The vendor mt6315 thermal-interrupt node pointed at the old vendor
+	 * regulator subnodes with hard-coded phandles.  Mainline binds
+	 * mt6315-regulator instead, which is not an interrupt controller, so
+	 * those phandles now resolve to unrelated nodes.  Drop the node until
+	 * a mainline thermal-interrupt binding exists.
+	 */
 	gpufreq: gpufreq {
 		compatible = "mediatek,gpufreq";
 		clocks = <&topckgen 0x16 &topckgen 0xa2 &topckgen 0x52 &g3d_config 0x1 &scpsys 0x2 &scpsys 0x3 &scpsys 0x4 &scpsys 0x5 &scpsys 0x6 &scpsys 0x7 &scpsys 0x8>;
