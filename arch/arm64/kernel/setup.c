@@ -17,7 +17,6 @@
 #include <linux/cache.h>
 #include <linux/screen_info.h>
 #include <linux/init.h>
-#include <linux/mtk-logstore.h>
 #include <linux/kexec.h>
 #include <linux/root_dev.h>
 #include <linux/cpu.h>
@@ -289,11 +288,8 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 
 	early_fixmap_init();
 	early_ioremap_init();
-	mtk_logstore_breadcrumb_early("early_ioremap_init done");
 
 	setup_machine_fdt(__fdt_pointer);
-
-	mtk_logstore_breadcrumb_early("setup_machine_fdt done");
 
 	/*
 	 * Initialise the static keys early as they may be enabled by the
@@ -301,7 +297,6 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	 */
 	jump_label_init();
 	parse_early_param();
-	mtk_logstore_breadcrumb_early("parse_early_param done");
 
 	dynamic_scs_init();
 
@@ -334,15 +329,9 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 			   FW_BUG "Booted with MMU enabled!");
 	}
 
-	mtk_logstore_breadcrumb_early("before memblock_init");
 	arm64_memblock_init();
-	mtk_logstore_breadcrumb_early("memblock_init done");
 
-	mtk_logstore_breadcrumb_early("before paging_init");
 	paging_init();
-
-	mtk_logstore_attach_early();
-	mtk_logstore_breadcrumb("paging_init done");
 
 	acpi_table_upgrade();
 
@@ -351,7 +340,6 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 
 	if (acpi_disabled)
 		unflatten_device_tree();
-	mtk_logstore_breadcrumb("unflatten_device_tree done");
 
 	bootmem_init();
 
@@ -368,7 +356,6 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 
 	init_bootcpu_ops();
 	smp_init_cpus();
-	mtk_logstore_breadcrumb("smp_init_cpus done");
 	smp_build_mpidr_hash();
 
 #ifdef CONFIG_ARM64_SW_TTBR0_PAN
