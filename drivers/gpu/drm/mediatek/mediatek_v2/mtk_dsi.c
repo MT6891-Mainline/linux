@@ -1470,7 +1470,7 @@ static void mtk_dsi_ps_control_vact(struct mtk_dsi *dsi)
 	/*
 	 * chopin: dsi->ext is only set once the panel has been resolved.  When
 	 * the DSI probe could not find one (see the port comment in
-	 * chopin-board.dts) this ran with ext == NULL and took the system down
+	 * mt6893-xiaomi-chopin.dts) this ran with ext == NULL and took the system down
 	 * on the first modeset - the failure looked like a hung console rather
 	 * than an oops.  Skip the programming instead.
 	 */

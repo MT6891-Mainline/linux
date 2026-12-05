@@ -279,62 +279,6 @@ u64 cpu_logical_map(unsigned int cpu)
 	return __cpu_logical_map[cpu];
 }
 
-#ifdef CONFIG_MTK_CHOPIN_EMBEDDED_DTB
-/*
- * CHOPIN-DIAG: dump the bootloader (LK) device tree /memory and
- * /reserved-memory nodes before setup.c replaces them with the embedded board
- * tree.  LK patches the real DRAM size and the runtime "mblock" carve-out
- * layout into the tree it hands over; that information is lost when the
- * embedded tree is installed, and it is exactly what the static
- * reserved-memory nodes of mt6893-xiaomi-chopin.dts have to match.
- */
-static int __init chopin_lk_dt_node(unsigned long node, const char *uname,
-				    int depth, void *data)
-{
-	static int rm_depth = -1;
-	const __be32 *reg;
-	const void *nomap;
-	const char *type;
-	int len, i;
-
-	/* left the reserved-memory subtree */
-	if (rm_depth >= 0 && depth <= rm_depth)
-		rm_depth = -1;
-
-	type = of_get_flat_dt_prop(node, "device_type", &len);
-	if (type && !strcmp(type, "memory")) {
-		reg = of_get_flat_dt_prop(node, "reg", &len);
-		pr_info("CHOPIN-LKDT: /%s reg:", uname);
-		for (i = 0; reg && i < len / 4; i++)
-			pr_cont(" %08x", be32_to_cpu(reg[i]));
-		pr_cont("\n");
-	}
-
-	if (!strcmp(uname, "reserved-memory")) {
-		rm_depth = depth;
-		return 0;
-	}
-
-	if (rm_depth >= 0) {
-		reg = of_get_flat_dt_prop(node, "reg", &len);
-		nomap = of_get_flat_dt_prop(node, "no-map", NULL);
-		pr_info("CHOPIN-LKDT: rm %s%s reg:", uname,
-			nomap ? " [no-map]" : "");
-		for (i = 0; reg && i < len / 4; i++)
-			pr_cont(" %08x", be32_to_cpu(reg[i]));
-		pr_cont("\n");
-	}
-
-	return 0;
-}
-
-static void __init chopin_dump_lk_dt(void)
-{
-	pr_info("CHOPIN-LKDT: bootloader tree (before override):\n");
-	of_scan_flat_dt(chopin_lk_dt_node, NULL);
-}
-
-#endif
 void __init __no_sanitize_address setup_arch(char **cmdline_p)
 {
 	setup_initial_init_mm(_text, _etext, _edata, _end);
@@ -349,53 +293,6 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 
 	setup_machine_fdt(__fdt_pointer);
 
-	/*
-	 * CHOPIN: replace the FDT LK handed us with the one linked into this
-	 * image (arch/arm64/kernel/chopin-board.dts, embedded by chopin-dtb.S).
-	 *
-	 * LK applies the dtbo partition on top of the base tree from boot.img
-	 * before it starts us.  Handing it our own board tree makes that overlay
-	 * fail - its __fixups__ section needs 60 symbols (mmc_fixed_3v3,
-	 * reserved_memory, chosen, i2c0..9, gpio, touch, usb0phy, mtkfb, dsi0,
-	 * charger, ...) that a minimal board DTS does not provide - and on this
-	 * device LK then never boots the kernel at all:
-	 *
-	 *   ERROR: ufdt_overlay_do_fixups():No node __symbols__ in main dtb.
-	 *   ERROR: ufdt_overlay_do_fixups():Couldn't find 'mmc_fixed_3v3' ...
-	 *   ufdt_apply_overlay() failed!
-	 *   boot image dtb_overlay fail
-	 *
-	 * So boot.img keeps the stock tree (LK is happy, overlay applies) and the
-	 * swap happens here instead - the same approach the MT6895 port takes.
-	 *
-	 * Right after setup_machine_fdt() is the correct point: that call has
-	 * already consumed LK's /chosen bootargs and /memory into memblock, so
-	 * everything afterwards - reserved-memory scanning, paging_init(),
-	 * unflatten_device_tree() - works off OUR tree.  Re-reading
-	 * /chosen/bootargs is what makes the cmdline in our DTS take effect.
-	 */
-#ifdef CONFIG_MTK_CHOPIN_EMBEDDED_DTB
-	{
-		extern char _binary_chopin_board_dtb_start[];
-		extern char _binary_chopin_board_dtb_end[];
-
-		pr_info("MT6893-DTB: overriding LK FDT with embedded board tree (%d bytes)\n",
-			(int)(_binary_chopin_board_dtb_end -
-			      _binary_chopin_board_dtb_start));
-		chopin_dump_lk_dt();
-		/*
-		 * Verify rather than assign initial_boot_params directly: this
-		 * re-checks the header and, crucially, recomputes of_fdt_crc32.
-		 * Early boot summed LK's tree, so a bare pointer swap leaves
-		 * the late of_fdt_raw_init() comparing our tree against LK's
-		 * checksum and refusing to publish /sys/firmware/fdt
-		 * ("CRC check failed").
-		 */
-		early_init_dt_verify(_binary_chopin_board_dtb_start,
-				     __pa(_binary_chopin_board_dtb_start));
-		early_init_dt_scan_chosen(boot_command_line);
-	}
-#endif
 	mtk_logstore_breadcrumb_early("setup_machine_fdt done");
 
 	/*

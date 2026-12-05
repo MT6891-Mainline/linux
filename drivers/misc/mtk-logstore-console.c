@@ -418,7 +418,7 @@ static void __init fb_band_early(phys_addr_t base, unsigned int band, u32 colour
  *
  * Both candidates live inside the vendor's mblock-19-framebuffer reserved
  * region, which the board tree marks no-map so that simplefb is allowed to
- * ioremap it (see chopin-board.dts).  A no-map region is *not* part of the
+ * ioremap it (see mt6893-xiaomi-chopin.dts).  A no-map region is *not* part of the
  * kernel's linear map - map_mem() skips MEMBLOCK_NOMAP ranges - so a __va()
  * store to it now takes a translation fault instead of landing in DRAM.  The
  * window has to be ioremap()ed like any other device memory.

@@ -90,12 +90,3 @@ endif
 
 # for cleaning
 subdir- += vdso vdso32
-
-# The Chopin board device tree, embedded only for the LK workaround.
-obj-$(CONFIG_MTK_CHOPIN_EMBEDDED_DTB) += chopin-dtb.o
-ifeq ($(CONFIG_MTK_CHOPIN_EMBEDDED_DTB),y)
-# Build a private copy via the standard DTC rules, including DTS dependencies.
-# This also keeps parallel Image and dtbs builds from writing the same file.
-targets += chopin-board.dtb
-$(obj)/chopin-dtb.o: $(obj)/chopin-board.dtb
-endif
