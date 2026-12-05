@@ -22,10 +22,6 @@
  *  3. a real console (CON_PRINTBUFFER) registered from an early_initcall,
  *     which replays the whole printk ring the first time it runs.
  *
- * On top of that, fb_band*() paints coloured stripes on the two candidate
- * framebuffers, which is a channel that needs neither expdb nor a working
- * storage stack.  See port/SUMMARY.md section 7.
- *
  * ---------------------------------------------------------------------------
  * Address space rules (arm64) — every one of these was learned the hard way
  * and is load bearing; see port/SUMMARY.md first section:
@@ -137,43 +133,6 @@
  * from interleaving.
  */
 #define LOGSTORE_BC_OFF		0x40U
-
-/* ------------------------------------------------------------------------ */
-/* boot progress stripes                                                    */
-/*                                                                          */
-/* LK leaves the display controller scanning out its logo, and nothing in    */
-/* this kernel reprograms it yet, so a pixel written now is visible at once. */
-/* Two candidate buffers, because the vendor tree and LK's own log disagree  */
-/* about which one is live:                                                 */
-/*                                                                          */
-/*   FB_CAND0 (green)  LK's last "mt_disp_config_fb_layer, addr = ..."       */
-/*   FB_CAND1 (red)    the vendor reserved-memory node called "framebuffer"  */
-/*                                                                          */
-/* 16 lines per stripe, 4352 bytes stride (1080 px * 4, padded), so one      */
-/* stripe is 0x11000 bytes.  head.S draws stages 0..3; setup.c continues     */
-/* from stage 4; the driver's own steps are the *yellow* notes, spaced two   */
-/* bands apart so each one can be counted on the panel.                      */
-/* ------------------------------------------------------------------------ */
-#define FB_CAND0		0x78e0c000U
-#define FB_CAND1		0x77a20000U
-#define FB_STRIDE		4352U
-#define FB_WIDTH		1080U
-#define FB_BAND_LINES		16U
-#define FB_BAND_SPAN		(FB_BAND_LINES * FB_STRIDE)	/* 0x11000 */
-/*
- * early_ioremap() budget is 65 pages for the whole kernel, so the early band
- * painter must never hold more than a few pages at a time.
- */
-#define FB_BAND_CHUNK		(4 * PAGE_SIZE)
-#define FB_PROGRESS_BASE	4U
-#define FB_NOTE_BASE		20U
-#define FB_NOTE_STEP		2U
-
-#define FB_COLOUR_GREEN		0xff00ff00U
-#define FB_COLOUR_GREEN_ALT	0xff00a000U
-#define FB_COLOUR_RED		0xffff0000U
-#define FB_COLOUR_RED_ALT	0xffa00000U
-#define FB_COLOUR_NOTE		0xffffff00U
 
 /*
  * SRAM header field offsets.  Every one of them is derived from the vendor
@@ -348,268 +307,10 @@ void mtk_logstore_printk(const char *s, unsigned int n)
 
 EXPORT_SYMBOL_GPL(mtk_logstore_printk);
 
-/*
- * Paint one 16-line stripe at band @band on @base.
- *
- * Pre-paging_init() flavour: @phys is a physical address, the mapping comes
- * from early_ioremap() and is dropped again before returning.  The stores go
- * through writel() because the fixmap alias is not cacheable.
- * ------------------------------------------------------------------------
- * Panel stripes: why these are worth 0x11000 bytes of DRAM per stage
- *
- * When the kernel dies before expdb can be read back - no storage stack, a
- * hung interconnect, a hypervisor trap - the panel is the only channel left.
- * LK hands over a live scanout buffer and nothing reprograms the display
- * controller until fbcon/simplefb take over, so a pixel written now is
- * visible at once.
- *
- * Two things are encoded in the stripes:
- *
- *   the colour says *which* candidate buffer is the live one: green for
- *   0x78e0c000 (LK's last mt_disp_config_fb_layer) and red for 0x77a20000
- *   (the vendor reserved-memory node called "framebuffer").  Only one of
- *   them is being scanned out; the other one is wasted traffic.
- *
- *   the number of stripes says how far the boot got.  head.S draws stages
- *   0..3, setup.c continues from stage 4, and this driver adds yellow notes
- *   for its own internal steps, two bands apart so they can be counted.
- *
- * Everything is best effort: a failed early_ioremap() or a wrong candidate
- * address costs a few microseconds and nothing else.
- *
- */
-static void __init fb_band_early(phys_addr_t base, unsigned int band, u32 colour)
-{
-	phys_addr_t phys = base + (phys_addr_t)band * FB_BAND_SPAN;
-	void *map;
-	size_t span = FB_BAND_SPAN;
-	u32 i;
-
-	/*
-	 * Paint in small chunks, NOT the whole band at once.
-	 *
-	 * early_ioremap() lives in the fixmap and NR_FIX_BTMAPS is a *global*
-	 * 65-page budget (FIX_BTMAPS_SLOTS = 7).  A band is 0x11000 bytes = 17
-	 * pages, and fb_progress() paints two candidates per breadcrumb, so
-	 * mapping a whole band per call exhausts the budget after barely two
-	 * breadcrumbs - after which the fixmap state is broken and the boot dies
-	 * inside paging_init().  Measured: the ring stopped at
-	 * "[BC 05] before paging_init" and nothing after it ever appeared.
-	 *
-	 * FB_BAND_CHUNK pages are mapped, filled and unmapped at a time, so at
-	 * most FB_BAND_CHUNK entries are ever in use.
-	 */
-	for (i = 0; i < span; i += FB_BAND_CHUNK) {
-		size_t left = span - i;
-		size_t chunk = left < FB_BAND_CHUNK ? left : FB_BAND_CHUNK;
-		u32 j;
-
-		map = early_ioremap(phys + i, chunk);
-		if (!map)
-			return;
-		for (j = 0; j < chunk / sizeof(u32); j++)
-			writel(colour, map + j * sizeof(u32));
-		early_iounmap(map, chunk);
-	}
-}
-
-/*
- * Post-paging_init() flavour, for when the linear map already exists.
- *
- * Both candidates live inside the vendor's mblock-19-framebuffer reserved
- * region, which the board tree marks no-map so that simplefb is allowed to
- * ioremap it (see mt6893-xiaomi-chopin.dts).  A no-map region is *not* part of the
- * kernel's linear map - map_mem() skips MEMBLOCK_NOMAP ranges - so a __va()
- * store to it now takes a translation fault instead of landing in DRAM.  The
- * window has to be ioremap()ed like any other device memory.
- *
- * ioremap() itself needs vmalloc_init(), which runs from mm_core_init() well
- * after setup_arch() has finished, so the breadcrumbs between paging_init() and
- * the initcall phase can map nothing at all: neither __va() (region is no-map)
- * nor ioremap() (no vmalloc yet).  Those stages are queued here and replayed as
- * soon as the window exists, which is still before simplefb/fbcon claim the
- * screen, so the panel ends up with exactly one stripe per boot stage.
- *
- * The window covers the whole reserved region, so FB_CAND0 and FB_CAND1 share
- * one mapping and the range check below is the only thing keeping a wrong
- * candidate address from reaching outside it.
- */
-#define FB_REGION_BASE		FB_CAND1	/* 0x77a20000 */
-#define FB_REGION_SIZE		0x27e0000U	/* mblock-19-framebuffer */
-#define FB_PENDING_MAX		16U
-
-struct fb_pending_band {
-	u32 base;
-	unsigned int band;
-	u32 colour;
-};
-
-static void __iomem *fb_win;
-static struct fb_pending_band fb_pending[FB_PENDING_MAX];
-static unsigned int fb_pending_n;
-
-/*
- * ioremap() needs vmalloc_init(), which mm_core_init() runs well after
- * setup_arch() - and the boot stripes are painted from setup_arch().  Asking for
- * the window there does not merely fail, it trips arm64's
- * WARN_ONCE(pfn_is_map_memory(...)) "ioremap attempted on RAM pfn" because the
- * reserved framebuffer is inside a memblock region (nomap, but still mapped).
- * So gate on an explicit flag that only the first non-early user sets, and let
- * the callers queue the band instead.
- */
-static bool fb_window_usable;
-
-static void __iomem *fb_window(void)
-{
-	if (!fb_window_usable)
-		return NULL;
-	if (!fb_win)
-		fb_win = ioremap_wc(FB_REGION_BASE, FB_REGION_SIZE);
-	return fb_win;
-}
-
-/*
- * Paint one band through the window.  Returns false only when the window is not
- * available *yet* (so the caller can queue the band); an out-of-range band is
- * reported as success and dropped, because retrying it later cannot help.
- */
-
-
-/*
- * The console, mirrored into the other candidate.
- *
- * LK does not always hand the display over scanning the buffer our board tree
- * names, and fbcon can only draw into that one.  After a warm reboot the panel
- * has been observed reading the *other* candidate (the progress stripes, painted
- * on both, were visible in CAND1's red while fbcon's text, written to CAND0, was
- * nowhere), which leaves a screen that looks hung even though the kernel is fine.
- * The USB console can be gone at the same time, so this is worth fixing here
- * rather than by staring harder at a dark screen.
- *
- * Both candidates live inside the NonCacheable mapping fb_window() owns, so this
- * copy never touches an address the kernel has not mapped: a first attempt using
- * __va() on the framebuffer failed hard, because mblock-19 is reserved *nomap* -
- * it is not in the linear map at all, and the fault landed in a kworker, which
- * took the boot down with it.  Read and write both go through fb_win.
- *
- * The period is deliberately slow: this is a ten megabyte copy through
- * write-combining memory, and the console does not need to be live to the
- * millisecond to be read.  Two seconds costs a few percent of one core and keeps
- * the screen usable whichever buffer the panel is on.
- */
-#define FB_MIRROR_BYTES		(FB_STRIDE * 2400U)
-#define FB_MIRROR_PERIOD_MS	2000
-
-static struct delayed_work fb_mirror_work;
-static bool fb_mirror_on = true;
-
-static void fb_mirror_fn(struct work_struct *work)
-{
-	void __iomem *win = fb_window();
-
-	if (fb_mirror_on && win &&
-	    (u64)FB_CAND1 + FB_MIRROR_BYTES <=
-			(u64)FB_REGION_BASE + FB_REGION_SIZE)
-		memcpy(win + (FB_CAND1 - FB_REGION_BASE),
-		       win + (FB_CAND0 - FB_REGION_BASE), FB_MIRROR_BYTES);
-
-	schedule_delayed_work(&fb_mirror_work,
-			      msecs_to_jiffies(FB_MIRROR_PERIOD_MS));
-}
-
-static bool fb_band_write(u32 base, unsigned int band, u32 colour)
-{
-	phys_addr_t phys = (phys_addr_t)base + (phys_addr_t)band * FB_BAND_SPAN;
-	void __iomem *p;
-	u32 i;
-
-	if (!fb_window())
-		return false;
-
-	if (phys < FB_REGION_BASE ||
-	    phys + FB_BAND_SPAN > (phys_addr_t)FB_REGION_BASE + FB_REGION_SIZE)
-		return true;
-
-	/* The window is Normal-NonCacheable, so a barrier is all that is needed
-	 * to make the pixels visible to the display controller - there is no
-	 * cache to clean, unlike the cached __va() alias this used to write. */
-	p = fb_win + (phys - FB_REGION_BASE);
-	for (i = 0; i < FB_BAND_SPAN / sizeof(u32); i++)
-		writel(colour, p + i * sizeof(u32));
-	wmb();
-
-	return true;
-}
-
-static void fb_band_late(u32 base, unsigned int band, u32 colour)
-{
-	if (fb_band_write(base, band, colour))
-		return;
-
-	if (fb_pending_n < FB_PENDING_MAX) {
-		fb_pending[fb_pending_n].base = base;
-		fb_pending[fb_pending_n].band = band;
-		fb_pending[fb_pending_n].colour = colour;
-		fb_pending_n++;
-	}
-}
-
-/*
- * Replay the stages painted while ioremap() was not usable yet.  Called once the
- * window can be created - the logstore early initcall, before any framebuffer
- * driver has registered.
- */
-static void fb_flush_pending(void)
-{
-	unsigned int i;
-
-	if (!fb_window())
-		return;
-
-	for (i = 0; i < fb_pending_n; i++)
-		fb_band_write(fb_pending[i].base, fb_pending[i].band,
-			      fb_pending[i].colour);
-	fb_pending_n = 0;
-}
-
-/*
- * One yellow "the driver got this far" note.  Slot spacing is two bands, so
- * the yellow stripes are separable and countable on the panel: N yellow
- * stripes means the driver reached step N.
- *
- * The count *is* the step number - there is no text on the panel.
- *
- */
-static void fb_note(unsigned int slot)
-{
-	unsigned int band = FB_NOTE_BASE + slot * FB_NOTE_STEP;
-	fb_band_late(FB_CAND0, band, FB_COLOUR_NOTE);
-	fb_band_late(FB_CAND1, band, FB_COLOUR_NOTE);
-}
-
-/* One green/red stripe pair per boot stage. */
-static inline void fb_progress(unsigned int stage, bool early)
-{
-	u32 c0 = (stage & 1) ? FB_COLOUR_GREEN_ALT : FB_COLOUR_GREEN;
-	u32 c1 = (stage & 1) ? FB_COLOUR_RED_ALT : FB_COLOUR_RED;
-
-	if (early) {
-		fb_band_early(FB_CAND0, stage + FB_PROGRESS_BASE, c0);
-		fb_band_early(FB_CAND1, stage + FB_PROGRESS_BASE, c1);
-	} else {
-		fb_band_late(FB_CAND0, stage + FB_PROGRESS_BASE, c0);
-		fb_band_late(FB_CAND1, stage + FB_PROGRESS_BASE, c1);
-	}
-}
 
 /*
  * Early breadcrumb state.  @bc_low is the write offset *within* the low
- * window, @bc_seq the stage counter that labels each line and drives the
- * panel stripe.
- *
- * The panel stripe that goes with a breadcrumb uses the same stage number offset
- * by FB_PROGRESS_BASE, so the four pre-MMU stripes drawn by head.S (bands 0..3)
- * are never overwritten.
+ * window, @bc_seq the stage counter that labels each line.
  *
  * bc_low is relative to LOGSTORE_LOW_START: it is the first byte the C-level
  * breadcrumbs own.  head.S pokes 4-byte tags at 0x800 + n*16, which is why the
@@ -663,7 +364,6 @@ void __init mtk_logstore_breadcrumb_early(const char *what)
 	if (sram)
 		early_iounmap(sram, PAGE_SIZE);
 
-	fb_progress(stage, true);
 }
 
 
@@ -685,7 +385,6 @@ void __init mtk_logstore_breadcrumb(const char *what)
 	bc_low = ls ? ls->low_off : bc_low + n;
 	if (ls && ls->mapped)
 		logstore_set_length(ls->hdr, ls->buf);
-	fb_progress(stage, false);
 }
 
 /*
@@ -812,22 +511,14 @@ static inline int logstore_setup(struct logstore *l, phys_addr_t phys, size_t sp
 		l->high_off = ls->high_off;
 	}
 	WRITE_ONCE(ls, l);
-	/* Replay the boot stages painted before ioremap() was usable, then paint
-	 * this driver's own progress notes on top.  From here on ioremap() works,
-	 * so fb_band_late() may paint directly instead of queueing. */
-	fb_window_usable = true;
-	fb_flush_pending();
-	fb_note(1);
 
 	if (l->hdr) {
 		/* the current-log descriptor is at +0x34, not at +0 */
 		off_lk = readl(l->hdr + HDR_OFF_LK);
-		fb_note(2);
 		sz_lk = readl(l->hdr + HDR_SZ_LK);
 		buf_point = readl(l->hdr + HDR_BUF_POINT);
 		l->hdr_ok = true;
 	} else {
-		fb_note(3);
 		off_lk = 0;
 		sz_lk = 0;
 		buf_point = 0;
@@ -855,19 +546,15 @@ static inline int logstore_setup(struct logstore *l, phys_addr_t phys, size_t sp
 	logstore_append(marker, n);
 	logstore_append("[mtk-logstore] linux console follows\n", 37);
 	logstore_set_length(l->hdr, l->buf);
-	fb_note(4);
 	logstore_publish_klog(l);
 	/* the console is registered later; only its data is prepared here */
-	fb_note(5);
 	l->con.write = logstore_write;
 	l->con.flags = CON_PRINTBUFFER | CON_ENABLED;
 	strscpy(l->con.name, "mtk_logstore_console", sizeof(l->con.name));
-	fb_note(6);
 	return 0;
 }
 
 /* The DT node is optional: early_initcall covers the normal boot. */
-static void __init fb_probe_display(const char *when);
 
 static int mtk_logstore_probe(struct platform_device *pdev)
 {
@@ -901,7 +588,6 @@ static int mtk_logstore_probe(struct platform_device *pdev)
 
 	WRITE_ONCE(ls, l);
 	register_console(&l->con);
-	fb_probe_display("later, from the platform probe");
 	dev_info(dev,
 		 "log_store ring at 0x%llx (size 0x%zx), windows +0x%x and +0x%x used\n",
 		 (u64)res->start, l->buf_size, l->low_off, l->high_off);
@@ -937,65 +623,6 @@ static struct platform_driver mtk_logstore_driver = {
 
  */
 
-/*
- * Which framebuffer is the display controller actually reading?
- *
- * LK hands over a live pipe pointed at one of two addresses: 0x78e0c000 (the
- * one our simplefb/DT use) or 0x77a20000 (the vendor tree's "framebuffer"
- * reserved region).  The stripes encode this as a colour, but a register read is
- * exact, and it decides whether fbcon's output is visible at all - if the live
- * buffer is not the one in /chosen, the panel keeps showing LK's splash while
- * the kernel runs happily.
- *
- * The offset is the vendor driver's own name for it: mtk_disp_rdma.c defines
- * DISP_REG_RDMA_MEM_START_ADDR = 0x0f00.
- */
-#define DISP_RDMA0_BASE			0x14003000U
-#define DISP_RDMA1_BASE			0x14103000U
-#define DISP_OVL0_BASE			0x14000000U
-#define DISP_RDMA_MEM_START_ADDR	0x0f00U
-#define DISP_OVL_ADDR_MT8173		0x0f40U
-
-static void __init fb_probe_display(const char *when)
-{
-	static const struct {
-		const char *name;
-		u32 base;
-		u32 off;
-		u32 expect;	/* nonzero: a "is this block powered" canary */
-	} regs[] = {
-		/* OVL enable: tells us whether the display block answers at all */
-		{ "ovl0+0x000c",  DISP_OVL0_BASE,  0x000cU,	1 },
-		{ "rdma0+0x0f00", DISP_RDMA0_BASE, DISP_RDMA_MEM_START_ADDR, 0 },
-		{ "rdma1+0x0f00", DISP_RDMA1_BASE, DISP_RDMA_MEM_START_ADDR, 0 },
-		{ "ovl0+0x0f40",  DISP_OVL0_BASE,  DISP_OVL_ADDR_MT8173, 0 },
-		{ "ovl1+0x0f40",  0x14100000U,     DISP_OVL_ADDR_MT8173, 0 },
-		{ "disp_rdma4+0x0f00", 0x14005000U, DISP_RDMA_MEM_START_ADDR, 0 },
-		{ "mdp_rdma0+0x0f00",  0x1f006000U, DISP_RDMA_MEM_START_ADDR, 0 },
-	};
-	unsigned int i;
-
-	pr_info("[mtk-fb] --- %s ---\n", when);
-	for (i = 0; i < ARRAY_SIZE(regs); i++) {
-		u32 pa = regs[i].base + regs[i].off;
-		u32 page = pa & ~(u32)(PAGE_SIZE - 1);
-		void *map;
-		u32 val;
-
-		map = early_ioremap(page, PAGE_SIZE);
-		if (!map) {
-			pr_info("[mtk-fb] %s: ioremap failed\n", regs[i].name);
-			continue;
-		}
-		val = readl(map + (pa - page));
-		early_iounmap(map, PAGE_SIZE);
-		pr_info("[mtk-fb] %s = 0x%08x%s\n", regs[i].name, val,
-			val == FB_CAND0 ? "  <- 0x78e0c000, what /chosen uses"
-			: val == FB_CAND1 ? "  <- 0x77a20000, NOT what /chosen uses"
-			: regs[i].expect ? "  (canary: block is alive)" : "");
-	}
-}
-
 static int __init mtk_logstore_early_init(void)
 {
 	u32 low = 0;
@@ -1009,8 +636,6 @@ static int __init mtk_logstore_early_init(void)
 		low = l->low_off;
 		high = l->high_off;
 	}
-	fb_note(0);
-	fb_probe_display("early, right after the logstore early_initcall");
 	if (logstore_setup(&early_ls, LOGSTORE_PA, LOGSTORE_SIZE, NULL))
 		return 0;
 	/* continue where the earlier writer stopped, never go backwards */
@@ -1019,11 +644,9 @@ static int __init mtk_logstore_early_init(void)
 	if (early_ls.high_off < high && high <= LOGSTORE_HIGH_END)
 		early_ls.high_off = high;
 	register_console(&early_ls.con);
-	fb_note(7);
 	pr_info("windows at +0x%x and +0x%x of 0x%x/0x%x used\n",
 		LOGSTORE_LOW_START, LOGSTORE_HIGH_START,
 		early_ls.low_off, early_ls.high_off);
-	fb_note(8);
 	return 0;
 }
 early_initcall(mtk_logstore_early_init);
@@ -1113,23 +736,9 @@ static int __init logstore_debugfs_init(void)
 		debugfs_create_file(logstore_windows[i].name, 0444, dir,
 				    (void *)&logstore_windows[i],
 				    &logstore_window_fops);
-	debugfs_create_bool("fb_mirror", 0600, dir, &fb_mirror_on);
 	return 0;
 }
 late_initcall(logstore_debugfs_init);
-/*
- * Start the console mirror from a late initcall, not from the early one: by then
- * the workqueue threads exist and ioremap_wc() has vmalloc, so the first copy a
- * second later already carries the whole boot log across.  Doing it early was the
- * mistake that cost a boot - the work ran before the mapping was usable.
- */
-static int __init logstore_fb_mirror_init(void)
-{
-	INIT_DELAYED_WORK(&fb_mirror_work, fb_mirror_fn);
-	schedule_delayed_work(&fb_mirror_work, msecs_to_jiffies(1000));
-	return 0;
-}
-late_initcall(logstore_fb_mirror_init);
 
 
 static int __init mtk_logstore_driver_init(void)

@@ -1948,7 +1948,6 @@ CONFIG_MEMTEST=y
 # MT6893/chopin bring-up: the kernel-side log relay and its on-panel
 # boot-progress stripes.  Built in, because the initramfs has no modules.
 CONFIG_MTK_LOGSTORE_CONSOLE=y
-CONFIG_MTK_BOOT_PROGRESS_FB=y
 # UFS M-PHY; the host driver may select it, but state it explicitly.
 CONFIG_PHY_MTK_UFS=y
 CONFIG_TOUCHSCREEN_NT36xxx_HOSTDL_SPI=y

@@ -39,23 +39,6 @@ config MTK_LOGSTORE_SRAM_HEADER
 
 	  If unsure, say N.
 
-config MTK_BOOT_PROGRESS_FB
-	bool "Draw boot progress stripes on the framebuffer"
-	depends on MTK_LOGSTORE_CONSOLE
-	default y
-	help
-	  Say Y here to paint one 16-line stripe per boot stage directly into
-	  the two candidate framebuffer buffers at 0x78e0c000 and 0x77a20000.
-	  LK leaves the display controller scanning out its logo and nothing in
-	  the kernel reprograms it yet, so the stripes are visible immediately:
-	  a progress channel that needs neither storage nor a console.
-
-	  The colour says which buffer is live (green for 0x78e0c000, red for
-	  0x77a20000) and the number of stripes says how far the boot got.  The
-	  driver's own steps are drawn in yellow, two bands apart.
-
-	  Say N here to keep the kernel away from display memory.
-
 config SENSORS_LIS3LV02D
 	tristate
 	depends on INPUT
