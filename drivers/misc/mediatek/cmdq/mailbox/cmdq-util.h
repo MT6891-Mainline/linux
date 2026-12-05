@@ -189,9 +189,6 @@ void cmdq_util_set_first_err_mod(void *chan, const char *mod);
 const char *cmdq_util_get_first_err_mod(void *chan);
 
 /* function support in platform */
-const char *cmdq_thread_module_dispatch(phys_addr_t gce_pa, s32 thread);
-const char *cmdq_event_module_dispatch(phys_addr_t gce_pa, const u16 event,
-	s32 thread);
 u32 cmdq_util_hw_id(u32 pa);
 const char *cmdq_util_hw_name(void *chan);
 bool cmdq_thread_ddr_module(const s32 thread);
